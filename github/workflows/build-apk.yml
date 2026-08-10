@@ -1,0 +1,79 @@
+name: Auto Unzip and Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ૧. જો GitHub પર એકલી ZIP ફાઇલ અપલોડ કરી હોય તો તે ઓટોમેટિક અનજીપ થશે
+      - name: Auto Unzip ZIP file
+        run: |
+          ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+          if [ -n "$ZIP_FILE" ] && [ ! -f "package.json" ]; then
+            echo "ZIP ફાઇલ મળી: $ZIP_FILE. અનજીપ થઈ રહી છે..."
+            unzip -o "$ZIP_FILE" -d ./temp_extracted
+            if [ -f "./temp_extracted/package.json" ]; then
+              cp -rn ./temp_extracted/* ./
+            else
+              SUBDIR=$(find ./temp_extracted -maxdepth 1 -mindepth 1 -type d | head -n 1)
+              if [ -n "$SUBDIR" ]; then
+                cp -rn "$SUBDIR"/* ./
+              fi
+            fi
+            rm -rf ./temp_extracted
+          fi
+
+      # ૨. Node.js એન્વાયરમેન્ટ સેટઅપ
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # ૩. ડિપેન્ડન્સી ઇન્સ્ટોલેશન અને વેબ બિલ્ડ
+      - name: Install Dependencies & Build Web
+        run: |
+          npm install
+          npm run build
+
+      # ૪. Java 17 સેટઅપ
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      # ૫. Android SDK સેટઅપ
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      # ૬. Capacitor Android પ્રોજેક્ટ સિન્ક
+      - name: Add & Sync Capacitor Android
+        run: |
+          npx cap add android || true
+          npx cap copy android
+          npx cap sync android
+
+      # ૭. Gradle દ્વારા Android APK બિલ્ડ
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      # ૮. બનેલી APK ફાઇલ ડાઉનલોડ કરવા માટે Artifacts માં અપલોડ
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mojo-Exam-Portal-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
